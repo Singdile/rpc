@@ -1,0 +1,116 @@
+#+title: gRPC Example — Custom Name Resolver + TLS + Load Balancing
+#+author: singdile
+
+* 概述
+
+本项目实现了一个完整的 gRPC 客户端-服务端通信范例，核心功能：
+
+- 自定义 Name Resolver（scheme = ~singdile:///~）
+- TLS 加密通信
+- gRPC Gateway 多路复用（同一端口同时提供 gRPC 和 REST）
+- Round Robin 负载均衡
+- Client/Server 拦截器（日志 + OAuth 注入 + 认证校验）
+- 四种 RPC 类型：Unary、Server 流、Client 流、双向流
+
+* 项目结构
+
+#+begin_example
+rpc/
+├── client/                # gRPC 客户端
+│   ├── main.go            # 入口：连接、拦截器、RPC 调用
+│   ├── resolver.go        # 自定义 name resolver（singdile scheme）
+│   ├── certs/ca.crt       # CA 证书（TLS 客户端校验用）
+│   ├── proto/             # 生成的 protobuf 代码
+│   └── Makefile           # proto 生成命令
+├── server/                # gRPC 服务端
+│   ├── main.go            # 入口：gRPC 服务 + REST gateway
+│   ├── certs/             # TLS 证书（ca.crt, server.crt, server.key）
+│   ├── proto/             # 生成的 protobuf + gateway 代码
+│   └── Makefile
+├── go.work                # Go workspace
+└── .gitignore
+#+end_example
+
+* 前置条件
+
+- Go 1.26+
+- 已安装的自签证书（~certs/~ 目录下已生成）
+
+* 运行
+
+** 1. 启动服务端（开两个实例用于负载均衡测试）
+
+#+begin_src sh
+cd server
+
+# 终端 1：启动第一个实例
+./server -port=8972
+
+# 终端 2：启动第二个实例
+./server -port=8973
+#+end_src
+
+服务端启动后在 ~:8972~ 和 ~:8973~ 同时监听 gRPC 和 REST 请求。
+
+** 2. 运行客户端
+
+#+begin_src sh
+cd client
+./client
+#+end_src
+
+输出示例（round_robin 在 8972/8973 之间交替）：
+
+#+begin_example
+RPC: /proto.Greeter/SayHello, server: 127.0.0.1:8972, err: <nil>  [singdile]
+RPC: /proto.Greeter/SayHello, server: 127.0.0.1:8973, err: <nil>  [wpc]
+RPC: /proto.Greeter/SayHello, server: 127.0.0.1:8972, err: <nil>  [mdk]
+RPC: /proto.Greeter/SayHello, server: 127.0.0.1:8973, err: <nil>  [jimmy]
+RPC: /proto.Greeter/SayHello, server: 127.0.0.1:8972, err: <nil>  [pinkman]
+#+end_example
+
+* Name Resolver 原理
+
+客户端使用 ~singdile:///resolver.singdile.space~ 作为目标地址。
+
+#+begin_example
+grpc.NewClient("singdile:///resolver.singdile.space")
+
+   │
+   ▼
+[自定义 resolver] 匹配 scheme "singdile"
+   │
+   ▼
+[staticResolver.Build()]
+   │   addrsStore: {
+   │     "resolver.singdile.space": ["127.0.0.1:8972", "127.0.0.1:8973"]
+   │   }
+   ▼
+[ResolveNow()] → UpdateState() → gRPC 拿到地址列表
+   │
+   ▼
+[round_robin] → 依次连接到 8972, 8973, ...
+#+end_example
+
+* 关键技术点
+
+| 特性 | 实现位置 |
+|------+----------|
+| Name Resolver 注册 | ~client/resolver.go:55~ → ~init()~ 中 ~resolver.Register()~ |
+| Target URI 格式 | ~client/main.go:47~ → ~scheme + ":///" + endpoint~ |
+| 负载均衡 | ~client/main.go:48~ → ~grpc.WithDefaultServiceConfig({"loadBalancingPolicy":"round_robin"})~ |
+| 客户端拦截器 | ~client/main.go:61~ → OAuth 注入 + 日志 |
+| 服务端拦截器 | ~server/main.go:137~ → 认证校验 |
+| TLS 服务端 | ~server/main.go:197~ → ~tls.Listen()~ + ~NextProtos: ["h2", "http/1.1"]~ |
+| gRPC + REST 分流 | ~server/main.go:189~ → Content-Type 判断路由 |
+| 获取连接地址 | ~client/main.go:83~ → ~grpc.Peer()~ CallOption |
+
+* 证书说明
+
+~certs/~ 下为自签测试证书：
+
+- ~ca.crt~ — CA 根证书，客户端用于校验服务端证书
+- ~server.crt~ / ~server.key~ — 服务端证书+私钥
+- SAN: ~DNS:localhost~, ~IP:127.0.0.1~
+
+客户端通过 ~credentials.NewClientTLSFromFile(ca, "localhost")~ 配置 TLS。
