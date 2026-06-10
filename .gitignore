@@ -1,0 +1,26 @@
+# 编译产物
+client/client
+server/server
+*.exe
+
+# 外部依赖目录（不属本项目）
+grpc-go-examples/
+demo/
+third_party/
+
+# 笔记/临时文件
+tmp.org
+*.org#
+protobuf-notes.org
+
+# 编辑器备份文件
+*~
+
+# 编辑器
+.DS_Store
+*.swp
+*.swo
+
+# CA 签名私钥 + 序列号（运行不需要）
+certs/ca.key
+certs/ca.srl

@@ -1,0 +1,38 @@
+syntax = "proto3"; //版本声明，使用Protocol Buffers v3版本
+
+option go_package = "server/proto"; // 指定生成的Go代码在项目中的导入路径
+
+package proto; //protobuf 内部的命名空间，解决不同的 .proto 文件之间的类型命名冲突
+
+import "google/api/annotations.proto"; // 导入用于提供http调用的包
+
+
+//定义服务
+service Greeter {
+        // SayHello 方法
+        rpc SayHello (HelloRequest) returns (HelloResponse) {
+            option (google.api.http) = {
+                   post: "/v1/echo",
+                   body: "*",
+            };
+        }
+
+        // LotsofReplies 服务端返回流式数据
+        rpc LotsofReplies (HelloRequest) returns (stream HelloResponse) {}
+
+        // LotsofGreetings 客户端发送流失数据，服务端返回单一数据
+        rpc LotsofGreetings(stream HelloRequest) returns (HelloResponse) {}
+
+        // BidHello 客户端和服务端双向发送流式数据
+        rpc BidHello(stream HelloRequest) returns (stream HelloResponse) {}
+}
+
+// 请求消息
+message HelloRequest {
+        string name = 1;
+}
+
+// 响应消息
+message HelloResponse {
+        string reply = 1;
+}
